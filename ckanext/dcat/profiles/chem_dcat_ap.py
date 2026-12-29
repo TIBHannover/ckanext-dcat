@@ -71,6 +71,38 @@ class ChemDCATAPProfile(DCATAPPlusProfile):
         return dataset_dict
 
 
+    def _graph_measurement_variables(self, dataset_dict, measurement_ref):
+        """Preserve scheming repeating records using the model's attribute slots.
+
+        Values remain lexical: solvent names and array strings are not quantities.
+        TS URLs identify property terms in this schema, not time series resources.
+        """
+        rows = dataset_dict.get("variableMeasured") or []
+        if not isinstance(rows, list):
+            return
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            name = row.get("variableMeasured_name")
+            value = row.get("variableMeasured_value")
+            iri = row.get("variableMeasured_tsurl") or row.get("variableMeasured_propertyID")
+            # Expand only prefixes explicitly registered by this profile.
+            if isinstance(iri, str) and not iri.startswith(("http://", "https://")):
+                prefix, sep, local = iri.partition(":")
+                namespace = namespaces.get(prefix.lower()) or namespaces.get(prefix)
+                iri = str(namespace) + local if namespace and sep and local else None
+            if not any(x is not None and x != "" for x in (name, value, iri)):
+                continue
+            node = BNode()
+            self.g.add((measurement_ref, DCT.relation, node))
+            self.g.add((node, RDF.type, PROV.Entity))
+            if name:
+                self.g.add((node, DCT.title, Literal(name)))
+            if value is not None and value != "":
+                self.g.add((node, PROV.value, Literal(str(value))))
+            if iri:
+                self.g.add((node, DCT.type, URIRef(iri)))
+
     def graph_from_dataset(self, dataset_dict, dataset_ref):
         """
         Generates the RDF Graph for a dataset using ChemDCAT-AP classes.
@@ -200,6 +232,8 @@ class ChemDCATAPProfile(DCATAPPlusProfile):
             graph += rdf_dumper.as_rdf_graph(sample_chem, schemaview=sv, prefix_map=prefix_map)
             graph += rdf_dumper.as_rdf_graph(compound_chem, schemaview=sv, prefix_map=prefix_map)
             graph += rdf_dumper.as_rdf_graph(measurement_chem, schemaview=sv, prefix_map=prefix_map)
+
+            self._graph_measurement_variables(dataset_dict, URIRef(meas_id))
 
             for triple in graph:
                 self.g.add(triple)
